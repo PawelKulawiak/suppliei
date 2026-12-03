@@ -1,0 +1,1608 @@
+---
+title: "Students in intensive educational interventions: emotional, social, and academic profiles and school pathways (Supplemental material)"
+author:
+  - name: Miriam Düvelmeyer
+    orcid: 0009-0007-4832-3625
+    corresponding: true
+    email: miriam.duevelmeyer@uni-koeln.de
+  - name: Tijs Bolz
+    orcid: 0000-0001-9611-1239
+  - name: Pawel Kulawiak
+    orcid: 0000-0001-5939-4380
+  - name: Laura Ferreira González
+    orcid: 0000-0003-2926-1821
+  - name: Tatjana Leidig
+    orcid: 0000-0002-4598-917X
+  - name: Thomas Hennemann
+    orcid: 0000-0003-4961-8680
+doi: 10.5281/zenodo.0000000
+bibliography: packages.bib
+abstract: |
+  Supplemental material for the article "Students in intensive educational interventions:
+  Emotional, social, and academic profiles and school pathways", published in
+  [*Frontiers in Education*](https://www.frontiersin.org/journals/education).
+---
+
+## Introduction
+
+This supplement documents the data analysis for the article, including all R code needed to reproduce the reported results. The data are available from the corresponding author upon reasonable request.
+
+## Data import
+
+```{r}
+#| label: data-import
+library(haven)
+data_article <- read_sav("data/data_article.sav")
+```
+
+## Data dictionary
+
+```{r}
+#| label: data-dictionary
+#| column: page
+library(labelled)
+dict <- generate_dictionary(data_article)
+# One value label per line instead of gt's nested lists
+dict$value_labels <- vapply(
+  dict$value_labels,
+  \(x) if (length(x)) paste0("[", x, "] ", names(x), collapse = "<br>") else "",
+  character(1)
+)
+# Comments per variable; variables not listed get an empty cell
+comments <- c(
+  Primary_or_Sec._I = "School level at time of placement",
+  StudentID         = "Anonymised ID",
+  Sending_school    = "School attended before the intervention"
+)
+dict$comment <- unname(comments[as.character(dict$variable)])
+dict$comment[is.na(dict$comment)] <- ""
+knitr::kable(
+  dict[, c("pos", "variable", "label", "col_type", "value_labels", "comment", "missing")],
+  col.names = c("#", "Variable", "Variable label", "Type", "Values", "Comment", "Missing")
+)
+```
+
+## Figure 1
+
+```{r}
+#| label: fig-1
+#| column: page
+#| fig-width: 14
+#| fig-height: 8
+# Figure 1: Percentage of students in the at-risk and clinically significant
+# ranges on the teacher-rated BASC-3 scales.
+#
+# For each BASC-3 scale two stacked bars are drawn side by side: one for the
+# Primary sample (P) and one for the Secondary I sample (S). Every bar is split
+# into three vertically stacked segments that sum to 100 %:
+#   - Average                (bottom segment, lightest shade)
+#   - At-Risk                (middle segment, medium shade)
+#   - Clinically Significant (top segment, darkest shade)
+#
+# The boxed value printed at the At-Risk / Clinically Significant boundary of
+# each bar gives the combined "at-risk or above" rate (At-Risk + Clinically
+# Significant) for that scale and sample.
+#
+# Colour encoding is aligned with the accompanying raincloud plot:
+#   - Hue        = BASC-3 scale. Ten hues are reused from the raincloud plot;
+#                  the three competence/resilience scales (Learning skills,
+#                  Social skills, Resilience) are added as a muted trio.
+#   - Brightness = severity band (light = average, medium = at-risk,
+#                  dark = clinically significant).
+#
+# The percentages were computed from the dataset (data_article.sav) in SPSS
+# and are entered manually in the data frame below (section "Data").
+#
+# Requires: ggplot2, dplyr, grid
+# ==============================================================================
+
+# ── Load packages ─────────────────────────────────────────────────────────────
+library(ggplot2)
+library(dplyr)
+library(grid)
+
+# ── Helper functions: lighten / darken a colour (base R, no extra package) ────
+# Each takes a hex colour and a proportion p in [0, 1] and mixes the colour
+# towards white (lighter) or black (darker). Used to derive the three severity
+# shades of a bar from a single per-scale base hue.
+mix_white <- function(hex, p) {            # p in [0, 1]: higher = lighter
+  v <- col2rgb(hex) / 255
+  v <- v * (1 - p) + p
+  rgb(v[1], v[2], v[3])
+}
+mix_black <- function(hex, p) {            # p in [0, 1]: higher = darker
+  v <- col2rgb(hex) / 255
+  v <- v * (1 - p)
+  rgb(v[1], v[2], v[3])
+}
+
+# ── Scale colours ─────────────────────────────────────────────────────────────
+# Ten hues from the raincloud plot plus three added competence/resilience scales.
+scale_cols <- c(
+  "Aggression"         = "#E07A7A",
+  "Anger Control"      = "#4FB3A6",
+  "Conduct Problems"   = "#E8A55C",
+  "Attention Problems" = "#6FB1E0",
+  "Hyperactivity"      = "#D8C24E",
+  "Withdrawal"         = "#7E84D8",
+  "Depression"         = "#A9C25C",
+  "Anxiety"            = "#A877CF",
+  "Bullying"           = "#6FBF73",
+  "Learning problems"  = "#DE7FB8",
+  # Added competence/resilience scales (not in the raincloud plot; muted trio):
+  "Learning skills"    = "#C2906A",   # tan
+  "Social skills"      = "#8AA0C8",   # slate blue
+  "Resilience"         = "#9DAA7C"    # sage
+)
+
+# ── Data ──────────────────────────────────────────────────────────────────────
+# Per scale, the percentage of students in the At-Risk (AR) and Clinically
+# Significant (CS) ranges, separately for the Primary and Secondary I samples.
+dat <- data.frame(
+  Scale = c(
+    "Aggression", "Anger Control", "Conduct Problems",
+    "Attention Problems", "Hyperactivity", "Withdrawal",
+    "Depression", "Anxiety", "Bullying",
+    "Learning problems", "Learning skills",
+    "Social skills", "Resilience"
+  ),
+  Primary_AR = c(22.7,31.8,45.5,18.2,36.4,36.4,36.4,18.2,36.4,27.3,27.3,54.5,81.8),
+  Primary_CS = c(54.5,50.0,36.4,13.6,22.7,50.0,27.3,13.6,36.4,9.1,22.7,22.7,4.5),
+  SecI_AR    = c(20.7,6.9,20.7,44.8,20.7,17.2,34.5,13.8,24.1,41.4,51.7,41.4,62.1),
+  SecI_CS    = c(41.4,51.7,58.6,17.2,31.0,31.0,17.2,13.8,41.4,17.2,34.5,48.3,24.1)
+)
+
+# ── Reshape to one row per bar per sample ─────────────────────────────────────
+# Derive the Average share (100 - AR - CS) and stack the two samples (P / S).
+# Each scale gets an x position; the two samples are offset by +/- 0.22 so that
+# the Primary and Secondary I bars sit next to each other.
+plot_dat <- bind_rows(
+  dat %>%
+    transmute(
+      Scale,
+      Group = "P",
+      Average = 100 - (Primary_AR + Primary_CS),
+      `At-Risk` = Primary_AR,
+      `Clinically Significant` = Primary_CS
+    ),
+  dat %>%
+    transmute(
+      Scale,
+      Group = "S",
+      Average = 100 - (SecI_AR + SecI_CS),
+      `At-Risk` = SecI_AR,
+      `Clinically Significant` = SecI_CS
+    )
+) %>%
+  mutate(
+    Scale = factor(Scale, levels = dat$Scale),
+    scale_id = as.numeric(Scale),
+    x = ifelse(Group == "P", scale_id - 0.22, scale_id + 0.22),
+    RiskTotal = `At-Risk` + `Clinically Significant`
+  )
+
+bar_width <- 0.40
+
+# ── Rectangle geometry for the stacked segments ───────────────────────────────
+# One rectangle per segment (Average / At-Risk / Clinically Significant). Scale
+# is carried through so that the per-scale base hue can be looked up per segment.
+rect_data <- bind_rows(
+  plot_dat %>%
+    transmute(
+      Scale, x,
+      xmin = x - bar_width / 2,
+      xmax = x + bar_width / 2,
+      ymin = 0,
+      ymax = Average,
+      Category = "Average"
+    ),
+  plot_dat %>%
+    transmute(
+      Scale, x,
+      xmin = x - bar_width / 2,
+      xmax = x + bar_width / 2,
+      ymin = Average,
+      ymax = Average + `At-Risk`,
+      Category = "At-Risk"
+    ),
+  plot_dat %>%
+    transmute(
+      Scale, x,
+      xmin = x - bar_width / 2,
+      xmax = x + bar_width / 2,
+      ymin = Average + `At-Risk`,
+      ymax = 100,
+      Category = "Clinically Significant"
+    )
+)
+
+rect_data$Category <- factor(
+  rect_data$Category,
+  levels = c("Clinically Significant", "At-Risk", "Average")
+)
+
+# ── Per-segment fill: base hue x brightness by severity ───────────────────────
+shade <- function(base, category) {
+  if (category == "Average")  return(mix_white(base, 0.66))  # light  = average
+  if (category == "At-Risk")  return(mix_white(base, 0.32))  # medium = at-risk
+  mix_black(base, 0.12)                                      # dark   = clin. significant
+}
+rect_data$base_col   <- unname(scale_cols[as.character(rect_data$Scale)])
+rect_data$fill_color <- mapply(shade, rect_data$base_col,
+                               as.character(rect_data$Category))
+
+# ── Label data ────────────────────────────────────────────────────────────────
+# Percentage values with one decimal place (period as decimal mark).
+pct <- function(x) paste0(formatC(x, format = "f", digits = 1), "%")
+
+# Value centred within each of the three segments.
+segment_labels <- bind_rows(
+  plot_dat %>%
+    transmute(x = x, y = Average / 2, label = pct(Average)),
+  plot_dat %>%
+    transmute(x = x, y = Average + `At-Risk` / 2, label = pct(`At-Risk`)),
+  plot_dat %>%
+    transmute(x = x,
+              y = Average + `At-Risk` + `Clinically Significant` / 2,
+              label = pct(`Clinically Significant`))
+)
+
+# Boxed combined "at-risk or above" value at the At-Risk / CS boundary.
+boundary_labels <- plot_dat %>%
+  transmute(x = x, y = Average + `At-Risk`, label = pct(RiskTotal))
+
+# Sample marker (P / S) above each bar.
+group_labels <- plot_dat %>%
+  transmute(x, y = 103, label = Group)
+
+# ── Plot ──────────────────────────────────────────────────────────────────────
+p_fig1 <- ggplot() +
+  # Stacked bars: fixed fills (per-scale hue x severity brightness).
+  geom_rect(
+    data = rect_data,
+    aes(xmin = xmin, xmax = xmax, ymin = ymin, ymax = ymax),
+    fill = rect_data$fill_color
+  ) +
+  geom_text(
+    data = segment_labels,
+    aes(x = x, y = y, label = label),
+    size = 2.05, colour = "black", hjust = 0.5, vjust = 0.5
+  ) +
+  geom_label(
+    data = boundary_labels,
+    aes(x = x, y = y, label = label),
+    angle = 0, size = 3, fill = "white",
+    linewidth = 0.2, label.padding = unit(0.045, "lines")
+  ) +
+  geom_text(
+    data = group_labels,
+    aes(x = x, y = y, label = label),
+    size = 3, fontface = "plain"
+  ) +
+  scale_x_continuous(
+    breaks = seq_along(dat$Scale),
+    labels = dat$Scale,
+    expand = expansion(add = 0.25)   # narrower left/right margin (default was ~0.64)
+  ) +
+  scale_y_continuous(
+    limits = c(0, 103),
+    breaks = seq(0, 100, 25),
+    expand = c(0, 0)
+  ) +
+  coord_cartesian(ylim = c(0, 103), clip = "off") +
+  labs(
+    x = NULL,
+    y = "Percent"
+  ) +
+  theme_classic() +
+  theme(
+    legend.position    = "none",
+    panel.grid.major.y = element_line(colour = "grey90"),
+    panel.grid.major.x = element_blank(),
+    panel.grid.minor   = element_blank(),
+    axis.text.x        = element_text(angle = 45, hjust = 1, size = 10),
+    axis.text.y        = element_text(size = 10),
+    axis.title.y       = element_text(face = "bold", size = 14),
+    plot.caption       = element_text(hjust = 0, size = 8, colour = "grey30")
+  )
+
+# ── Save ──────────────────────────────────────────────────────────────────────
+ggsave(
+  "StackedBarChart_BASC3.jpg",
+  plot    = p_fig1,
+  width   = 14,
+  height  = 8,
+  dpi     = 300,
+  device  = "jpeg",
+  quality = 100,
+  bg      = "white"
+)
+
+p_fig1
+```
+
+## Figure 2
+
+```{r}
+#| label: fig-2
+#| column: page
+#| fig-width: 14
+#| fig-height: 8
+# Figure 2: Teacher-rated BASC-3 deficit-oriented scales by school level.
+#
+# For each of the ten deficit-oriented BASC-3 problem scales a raincloud is
+# drawn per sample - Primary (P) and Secondary I (S) - combining, from left to
+# right within each half:
+#   - jittered individual T-scores (quasirandom points),
+#   - a boxplot,
+#   - the mean with a bootstrapped 95 % confidence interval (diamond + range),
+#   - a half-violin density of the T-score distribution.
+#
+# Horizontal background bands mark the BASC-3 severity ranges of the T-score:
+#   - Average                (T < 60,       lightest band)
+#   - At-Risk                (60 <= T < 70, medium band)
+#   - Clinically Significant  (T >= 70,      darkest band)
+#
+# Scale hues match the accompanying stacked-bar figure (Figure 1) and are shared
+# across the BASC-3 figures.
+#
+# Requires: ggplot2, ggdist, ggbeeswarm, scales, Hmisc, haven
+# ==============================================================================
+
+# ── Load packages ─────────────────────────────────────────────────────────────
+library(ggplot2)
+library(ggdist)
+library(ggbeeswarm)
+library(scales)
+library(Hmisc)
+library(haven)
+
+# ── Scale colours ─────────────────────────────────────────────────────────────
+# Ten hues spread evenly around the colour wheel so that adjacent scales
+# contrast maximally; identical to the hues used in the stacked-bar figure.
+scale_cols <- c(
+  "Aggression"         = "#E07A7A",  # coral red
+  "Anger_control"      = "#4FB3A6",  # turquoise
+  "Conduct_problems"   = "#E8A55C",  # orange
+  "Attention_problems" = "#6FB1E0",  # sky blue
+  "Hyperactivity"      = "#D8C24E",  # gold / yellow
+  "Withdrawal"         = "#7E84D8",  # indigo
+  "Depression"         = "#A9C25C",  # olive green
+  "Anxiety"            = "#A877CF",  # violet
+  "Bullying"           = "#6FBF73",  # green
+  "Learning_problems"  = "#DE7FB8"   # pink
+)
+
+# ── Problem scales entering the plot ──────────────────────────────────────────
+vars <- c("Aggression", "Anger_control", "Conduct_problems",
+          "Attention_problems", "Hyperactivity", "Withdrawal",
+          "Depression", "Anxiety", "Bullying", "Learning_problems")
+
+# ── Reshape to long format (one row per student x scale) ──────────────────────
+# Strip SPSS value labels from the grouping variable, then stack all scales into
+# a single value column so that every scale can be drawn in one ggplot call.
+data_article$Primary_or_Sec._I <- zap_labels(data_article$Primary_or_Sec._I)
+
+data_long <- data.frame(
+  StudentID = rep(data_article$StudentID, times = length(vars)),
+  Variable  = rep(vars, each = nrow(data_article)),
+  Value     = unlist(data_article[, vars]),
+  Group     = rep(data_article$Primary_or_Sec._I, times = length(vars))
+)
+
+data_long$Variable <- factor(data_long$Variable, levels = vars)
+data_long$Group    <- factor(data_long$Group, levels = c(1, 2),
+                             labels = c("Primary", "Sec. I"))
+data_long$x_num    <- as.numeric(data_long$Variable)
+
+# ── Horizontal positioning of the raincloud elements ──────────────────────────
+# Each scale occupies one integer x position. The two samples are offset by
+# +/- 0.25; within a sample the four elements sit at fixed sub-offsets so that
+# they do not overlap.
+offset <- 0.25
+data_long$x_center <- ifelse(data_long$Group == "Primary",
+                             data_long$x_num - offset,
+                             data_long$x_num + offset)
+data_long$x_dot    <- data_long$x_center - 0.13   # jittered points
+data_long$x_box    <- data_long$x_center - 0.02   # boxplot
+data_long$x_ci     <- data_long$x_center + 0.04   # mean +/- 95 % CI
+data_long$x_violin <- data_long$x_center + 0.07   # half-violin
+
+d_primary <- subset(data_long, Group == "Primary")
+d_sec     <- subset(data_long, Group == "Sec. I")
+
+# Sample markers (P / S) below each raincloud.
+ps_labels <- data.frame(
+  x     = c(1:10 - offset, 1:10 + offset),
+  y     = 30,
+  label = c(rep("P", 10), rep("S", 10))
+)
+
+# ── Plot ──────────────────────────────────────────────────────────────────────
+p_fig2 <- ggplot() +
+
+  # Severity background bands (Average / At-Risk / Clinically Significant).
+  annotate("rect", xmin = -Inf, xmax = Inf, ymin = 0,  ymax = 60,
+           fill = "grey95", alpha = 1) +
+  annotate("rect", xmin = -Inf, xmax = Inf, ymin = 60, ymax = 70,
+           fill = "grey90", alpha = 1) +
+  annotate("rect", xmin = -Inf, xmax = Inf, ymin = 70, ymax = Inf,
+           fill = "grey83", alpha = 1) +
+
+  # White separators between scales.
+  geom_vline(xintercept = seq(1.5, 9.5, by = 1),
+             color = "white", linewidth = 0.8) +
+
+  # Band labels on the right-hand side.
+  annotate("text", x = 10.55, y = 50, label = "Average",
+           hjust = 0, size = 3, color = "black", fontface = "italic") +
+  annotate("text", x = 10.55, y = 65, label = "At-Risk",
+           hjust = 0, size = 3, color = "black", fontface = "italic") +
+  annotate("text", x = 10.55, y = 95, label = "Clinically\nSignificant",
+           hjust = 0, size = 3, color = "black", fontface = "italic") +
+
+  # PRIMARY sample
+  stat_halfeye(data = d_primary,
+               aes(x = x_violin, y = Value, fill = Variable, color = Variable),
+               adjust = 0.5, width = 0.15, justification = -0.1,
+               .width = 0, point_colour = NA, alpha = 0.6, trim = FALSE) +
+  geom_boxplot(data = d_primary,
+               aes(x = x_box, y = Value, fill = Variable, color = Variable),
+               width = 0.06, outlier.shape = NA, alpha = 0.8,
+               color = "black", linewidth = 0.4) +
+  stat_summary(data = d_primary,
+               aes(x = x_ci, y = Value),
+               fun.data = mean_cl_boot,
+               geom = "linerange",
+               linewidth = 0.8, color = "black") +
+  stat_summary(data = d_primary,
+               aes(x = x_ci, y = Value),
+               fun = mean,
+               geom = "point",
+               shape = 18, size = 2.5, color = "black") +
+  geom_quasirandom(data = d_primary,
+                   aes(x = x_dot, y = Value, color = Variable),
+                   width = 0.05, size = 0.8, alpha = 0.4, color = "grey50") +
+
+  # SEC. I sample
+  stat_halfeye(data = d_sec,
+               aes(x = x_violin, y = Value, fill = Variable, color = Variable),
+               adjust = 0.5, width = 0.15, justification = -0.1,
+               .width = 0, point_colour = NA, alpha = 0.6, trim = FALSE) +
+  geom_boxplot(data = d_sec,
+               aes(x = x_box, y = Value, fill = Variable, color = Variable),
+               width = 0.06, outlier.shape = NA, alpha = 0.8,
+               color = "black", linewidth = 0.4) +
+  stat_summary(data = d_sec,
+               aes(x = x_ci, y = Value),
+               fun.data = mean_cl_boot,
+               geom = "linerange",
+               linewidth = 0.8, color = "black") +
+  stat_summary(data = d_sec,
+               aes(x = x_ci, y = Value),
+               fun = mean,
+               geom = "point",
+               shape = 18, size = 2.5, color = "black") +
+  geom_quasirandom(data = d_sec,
+                   aes(x = x_dot, y = Value, color = Variable),
+                   width = 0.05, size = 0.8, alpha = 0.4, color = "grey30") +
+
+  # Sample markers
+  geom_text(data = ps_labels,
+            aes(x = x, y = y, label = label),
+            size = 3, color = "grey30") +
+
+  scale_fill_manual(values = scale_cols) +
+  scale_color_manual(values = scale_cols) +
+  scale_x_continuous(
+    breaks = 1:10,
+    labels = c("Aggression", "Anger control", "Conduct problems",
+               "Attention problems", "Hyperactivity", "Withdrawal",
+               "Depression", "Anxiety", "Bullying", "Learning problems"),
+    expand = expansion(add = c(0.5, 0.9))
+  ) +
+  scale_y_continuous(
+    limits = c(0, 125),
+    breaks = seq(0, 120, by = 20),
+    expand = c(0, 0),
+    oob = scales::squish
+  ) +
+  theme_classic() +
+  theme(
+    legend.position = "none",
+    axis.text.x     = element_text(angle = 45, hjust = 1, size = 10),
+    axis.title      = element_text(size = 11),
+    plot.caption    = element_text(hjust = 0.5, size = 9)
+  ) +
+  labs(x       = "",
+       y       = "T-score",
+       caption = "◆ Mean ± 95% CI (bootstrapped)     P = Primary     S = Sec. I")
+
+# ── Save ──────────────────────────────────────────────────────────────────────
+ggsave(
+  filename = "BASC_deficit_scales_Primary_SecI.jpg",
+  plot     = p_fig2,
+  width    = 14,
+  height   = 8,
+  dpi      = 300,
+  units    = "in",
+  device   = "jpeg",
+  quality  = 100,
+  bg       = "white"
+)
+
+p_fig2
+```
+
+## Figure 3
+
+```{r}
+#| label: fig-3
+#| column: page
+#| fig-width: 14
+#| fig-height: 8
+# Figure 3: Teacher-rated BASC-3 competence-oriented (adaptive) scales by
+# school level.
+#
+# Same raincloud layout as Figure 2, drawn for the three competence/adaptive
+# BASC-3 scales (Learning skills, Social skills, Resilience). For each scale a
+# raincloud is drawn per sample - Primary (P) and Secondary I (S) - combining,
+# from left to right within each half:
+#   - jittered individual T-scores (quasirandom points),
+#   - a boxplot,
+#   - the mean with a bootstrapped 95 % confidence interval (diamond + range),
+#   - a half-violin density of the T-score distribution.
+#
+# The severity bands are INVERTED relative to the problem scales, because for
+# adaptive scales a LOW T-score indicates poorer functioning:
+#   - Average                (T >= 40,      lightest band)
+#   - At-Risk                (30 <= T < 40, medium band)
+#   - Clinically Significant  (T < 30,       darkest band)
+#
+# Scale hues match the three competence scales in the stacked-bar figure
+# (Figure 1).
+#
+# Requires: ggplot2, ggdist, ggbeeswarm, scales, Hmisc, haven
+# ==============================================================================
+
+# ── Load packages ─────────────────────────────────────────────────────────────
+library(ggplot2)
+library(ggdist)
+library(ggbeeswarm)
+library(scales)
+library(Hmisc)
+library(haven)
+
+# ── Scale colours ─────────────────────────────────────────────────────────────
+# Matched to the three competence scales in the stacked-bar figure
+# (previous exploratory hues kept in the trailing comment for reference).
+scale_cols <- c(
+  "Learning_skills" = "#C2906A",   # tan          (was: "#A8D5A2")
+  "Social_skills"   = "#8AA0C8",   # slate blue   (was: "#89CFF0")
+  "Resilience"      = "#9DAA7C"    # sage         (was: "#B5A4D4")
+)
+
+# ── Competence scales entering the plot ───────────────────────────────────────
+vars <- c("Learning_skills", "Social_skills", "Resilience")
+
+# ── Reshape to long format (one row per student x scale) ──────────────────────
+# Strip SPSS value labels from the grouping variable, then stack all scales into
+# a single value column so that every scale can be drawn in one ggplot call.
+data_article$Primary_or_Sec._I <- zap_labels(data_article$Primary_or_Sec._I)
+
+data_long <- data.frame(
+  StudentID = rep(data_article$StudentID, times = length(vars)),
+  Variable  = rep(vars, each = nrow(data_article)),
+  Value     = unlist(data_article[, vars]),
+  Group     = rep(data_article$Primary_or_Sec._I, times = length(vars))
+)
+
+data_long$Variable <- factor(data_long$Variable, levels = vars)
+data_long$Group    <- factor(data_long$Group, levels = c(1, 2),
+                             labels = c("Primary", "Sec. I"))
+data_long$x_num    <- as.numeric(data_long$Variable)
+
+# ── Horizontal positioning of the raincloud elements ──────────────────────────
+# Each scale occupies one integer x position. The two samples are offset by
+# +/- 0.25; within a sample the four elements sit at fixed sub-offsets so that
+# they do not overlap.
+offset <- 0.25
+data_long$x_center <- ifelse(data_long$Group == "Primary",
+                             data_long$x_num - offset,
+                             data_long$x_num + offset)
+data_long$x_dot    <- data_long$x_center - 0.13   # jittered points
+data_long$x_box    <- data_long$x_center - 0.02   # boxplot
+data_long$x_ci     <- data_long$x_center + 0.04   # mean +/- 95 % CI
+data_long$x_violin <- data_long$x_center + 0.07   # half-violin
+
+d_primary <- subset(data_long, Group == "Primary")
+d_sec     <- subset(data_long, Group == "Sec. I")
+
+# Sample markers (P / S) below each raincloud.
+ps_labels <- data.frame(
+  x     = c(1:3 - offset, 1:3 + offset),
+  y     = 62,
+  label = c(rep("P", 3), rep("S", 3))
+)
+
+# ── Plot ──────────────────────────────────────────────────────────────────────
+p_fig3 <- ggplot() +
+
+  # Severity background bands (inverted: low T = poorer functioning).
+  annotate("rect", xmin = -Inf, xmax = Inf, ymin = 40, ymax = 120,
+           fill = "grey95", alpha = 1) +
+  annotate("rect", xmin = -Inf, xmax = Inf, ymin = 30, ymax = 40,
+           fill = "grey90", alpha = 1) +
+  annotate("rect", xmin = -Inf, xmax = Inf, ymin = 0,  ymax = 30,
+           fill = "grey83", alpha = 1) +
+
+  # White separators between scales.
+  geom_vline(xintercept = seq(1.5, 2.5, by = 1),
+             color = "white", linewidth = 0.8) +
+
+  # Band labels on the right-hand side.
+  annotate("text", x = 3.55, y = 80, label = "Average",
+           hjust = 0, size = 3, color = "black", fontface = "italic") +
+  annotate("text", x = 3.55, y = 35, label = "At-Risk",
+           hjust = 0, size = 3, color = "black", fontface = "italic") +
+  annotate("text", x = 3.55, y = 15, label = "Clinically\nSignificant",
+           hjust = 0, size = 3, color = "black", fontface = "italic") +
+
+  # PRIMARY sample
+  stat_halfeye(data = d_primary,
+               aes(x = x_violin, y = Value, fill = Variable, color = Variable),
+               adjust = 0.5, width = 0.15, justification = -0.1,
+               .width = 0, point_colour = NA, alpha = 0.6, trim = FALSE) +
+  geom_boxplot(data = d_primary,
+               aes(x = x_box, y = Value, fill = Variable, color = Variable),
+               width = 0.06, outlier.shape = NA, alpha = 0.8,
+               color = "black", linewidth = 0.4) +
+  stat_summary(data = d_primary,
+               aes(x = x_ci, y = Value),
+               fun.data = mean_cl_boot,
+               geom = "linerange",
+               linewidth = 0.8, color = "black") +
+  stat_summary(data = d_primary,
+               aes(x = x_ci, y = Value),
+               fun = mean,
+               geom = "point",
+               shape = 18, size = 2.5, color = "black") +
+  geom_quasirandom(data = d_primary,
+                   aes(x = x_dot, y = Value, color = Variable),
+                   width = 0.05, size = 0.8, alpha = 0.4, color = "grey50") +
+
+  # SEC. I sample
+  stat_halfeye(data = d_sec,
+               aes(x = x_violin, y = Value, fill = Variable, color = Variable),
+               adjust = 0.5, width = 0.15, justification = -0.1,
+               .width = 0, point_colour = NA, alpha = 0.6, trim = FALSE) +
+  geom_boxplot(data = d_sec,
+               aes(x = x_box, y = Value, fill = Variable, color = Variable),
+               width = 0.06, outlier.shape = NA, alpha = 0.8,
+               color = "black", linewidth = 0.4) +
+  stat_summary(data = d_sec,
+               aes(x = x_ci, y = Value),
+               fun.data = mean_cl_boot,
+               geom = "linerange",
+               linewidth = 0.8, color = "black") +
+  stat_summary(data = d_sec,
+               aes(x = x_ci, y = Value),
+               fun = mean,
+               geom = "point",
+               shape = 18, size = 2.5, color = "black") +
+  geom_quasirandom(data = d_sec,
+                   aes(x = x_dot, y = Value, color = Variable),
+                   width = 0.05, size = 0.8, alpha = 0.4, color = "grey30") +
+
+  # Sample markers
+  geom_text(data = ps_labels,
+            aes(x = x, y = y, label = label),
+            size = 3, color = "grey30") +
+
+  scale_fill_manual(values = scale_cols) +
+  scale_color_manual(values = scale_cols) +
+  scale_x_continuous(
+    breaks = 1:3,
+    labels = c("Learning_skills", "Social skills", "Resilience"),
+    expand = expansion(add = c(0.5, 0.5))
+  ) +
+  scale_y_continuous(
+    limits = c(0, 120),
+    breaks = seq(0, 120, by = 20),
+    expand = c(0, 0),
+    oob = scales::squish
+  ) +
+  theme_classic() +
+  theme(
+    legend.position = "none",
+    axis.text.x     = element_text(angle = 45, hjust = 1, size = 10),
+    axis.title      = element_text(size = 11),
+    plot.caption    = element_text(hjust = 0.5, size = 9)
+  ) +
+  labs(x       = "",
+       y       = "T-score",
+       caption = "◆ Mean ± 95% CI (bootstrapped)     P = Primary     S = Sec. I")
+
+print(p_fig3)
+
+# ── Save ──────────────────────────────────────────────────────────────────────
+ggsave(
+  filename = "BASC_adaptive_scales_Primary_SecI.jpg",
+  plot     = p_fig3,
+  width    = 10,
+  height   = 6,
+  dpi      = 300,
+  units    = "in",
+  device   = "jpeg",
+  quality  = 100,
+  bg       = "white"
+)
+
+```
+
+## Figures 4 and 5
+
+```{r}
+#| label: fig-4-5
+#| column: page
+#| fig-width: 22
+#| fig-height: 11
+# ==============================================================================
+# Supplementary R code
+#
+# Figures 4 & 5: Co-occurring deficit-oriented burdens and competency levels,
+# by school level. The same function produces both figures:
+#   - Figure 4: Primary sample
+#   - Figure 5: Secondary I sample
+#
+# A two-panel plot per sample:
+#   1. An UpSet-style plot of the at-risk-or-above BASC-3 problem scales. Each
+#      column is one co-occurrence profile (a set of scales at or above the
+#      T-score threshold); the bar gives the number of students with that
+#      profile, and the dot matrix below shows which scales it comprises.
+#   2. A heatmap of the three competence T-scores at the individual student
+#      level: each student is shown as a separate cell beneath their profile
+#      (no aggregation within profiles), shaded by severity band (Average /
+#      At-Risk / Clinically Significant). Because these are adaptive scales,
+#      a LOW T-score is the more severe band.
+#
+# Profiles are ordered by degree (number of co-occurring scales), then by
+# frequency.
+#
+# Requires: ggplot2, ggupset, haven, dplyr, tidyr, patchwork
+# ==============================================================================
+
+# ── Load packages ─────────────────────────────────────────────────────────────
+library(ggplot2)
+library(ggupset)
+library(haven)
+library(dplyr)
+library(tidyr)
+library(patchwork)
+
+
+# ── Variable definitions ──────────────────────────────────────────────────────
+# BASC-3 deficit-oriented (problem) scales.
+prob_vars <- c("Depression", "Anxiety", "Aggression",
+               "Anger_control", "Hyperactivity", "Attention_problems",
+               "Conduct_problems", "Withdrawal", "Bullying",
+               "Learning_problems")
+
+vars_labels <- c(
+  "Depression"         = "Depression",
+  "Anxiety"            = "Anxiety",
+  "Aggression"         = "Aggression",
+  "Anger_control"      = "Anger control",
+  "Hyperactivity"      = "Hyperactivity",
+  "Attention_problems" = "Attention problems",
+  "Conduct_problems"   = "Conduct problems",
+  "Withdrawal"         = "Withdrawal",
+  "Bullying"           = "Bullying",
+  "Learning_problems"  = "Learning problems"
+)
+
+# BASC-3 competence (adaptive) scales shown in the heatmap.
+comp_vars <- c("Social_skills", "Learning_skills", "Resilience")
+
+comp_labels <- c(
+  Social_skills   = "Social Skills",
+  Learning_skills = "Learning Skills",
+  Resilience      = "Resilience"
+)
+
+# Label for students without any elevated problem scale.
+EMPTY_LABEL <- "No burden"
+
+# Fixed order of the matrix rows (top to bottom = order in Figure 2).
+set_order <- c("Aggression", "Anger control", "Conduct problems",
+               "Attention problems", "Hyperactivity", "Withdrawal",
+               "Depression", "Anxiety", "Bullying", "Learning problems")
+
+# ── Grouping variable ─────────────────────────────────────────────────────────
+data_article$Primary_or_Sec._I <- zap_labels(data_article$Primary_or_Sec._I)
+data_article$Group <- factor(data_article$Primary_or_Sec._I,
+                       levels = c(1, 2),
+                       labels = c("Primary", "Sec. I"))
+
+# ── Main function ─────────────────────────────────────────────────────────────
+# Arguments:
+#   data            : one school-level subset of data_article
+#   thr_prob        : T-score threshold for an elevated problem scale (>=)
+#   thr_comp_atrisk : upper T-score bound of the "At-Risk" competence band
+#   thr_comp_cs     : upper T-score bound of the "Clinically Significant" band
+#   bar_colour      : fill colour of the UpSet bars
+#   include_empty   : keep students without any elevated problem scale
+#                     (shown as the "No burden" profile)
+plot_upset_with_heatmap <- function(data, thr_prob, thr_comp_atrisk,
+                                    thr_comp_cs, bar_colour,
+                                    include_empty = FALSE) {
+
+  # Dichotomise problem scales at the threshold.
+  binary <- data %>%
+    mutate(across(all_of(prob_vars), ~ . >= thr_prob))
+
+  if (!include_empty) {
+    binary <- binary %>%
+      filter(rowSums(across(all_of(prob_vars)), na.rm = TRUE) > 0)
+  }
+
+  # Fixed row levels; "No burden" only when empty cases are included.
+  # axis_combmatrix(levels = ...) orders the rows from top to bottom.
+  set_levels <- if (include_empty) c(set_order, EMPTY_LABEL) else set_order
+
+  # Profile (combination of elevated scales) per student.
+  binary$Combination <- lapply(seq_len(nrow(binary)), function(i) {
+    result <- unname(vars_labels[prob_vars[as.logical(binary[i, prob_vars])]])
+    if (length(result) == 0) EMPTY_LABEL else result
+  })
+
+  binary$combo_label <- sapply(binary$Combination,
+                               function(x) paste(sort(x), collapse = " | "))
+
+  binary$.row_id <- seq_len(nrow(binary))
+
+  # Co-occurrence profiles by frequency.
+  combo_counts <- binary %>%
+    count(combo_label, name = "n") %>%
+    arrange(desc(n))
+
+  top_n_combos <- min(60, nrow(combo_counts))   # all profiles in this sample
+  top_combos   <- combo_counts$combo_label[seq_len(top_n_combos)]
+  binary_top   <- binary %>% filter(combo_label %in% top_combos)
+
+  # Order of the bars: degree ascending ("No burden" = 0), then frequency.
+  order_df <- combo_counts %>%
+    slice_head(n = top_n_combos) %>%
+    mutate(degree = ifelse(combo_label == EMPTY_LABEL, 0,
+                           sapply(strsplit(combo_label, " \\| "), length))) %>%
+    arrange(degree, desc(n)) %>%
+    mutate(x_pos = row_number())          # rank position 1..k (as the bars)
+
+  # ── Heatmap data: one sub-tile per student, centred on x_pos ───────────────
+  tile_w <- 0.7   # total width across which the sub-tiles are distributed
+
+  heatmap_data <- binary_top %>%
+    select(.row_id, combo_label, all_of(comp_vars)) %>%
+    left_join(order_df %>% select(combo_label, x_pos), by = "combo_label") %>%
+    group_by(combo_label) %>%
+    mutate(
+      sub    = row_number(),
+      n_sub  = n(),
+      x_tile = x_pos + (sub - (n_sub + 1) / 2) * (tile_w / pmax(n_sub, 1))
+    ) %>%
+    ungroup() %>%
+    pivot_longer(cols = all_of(comp_vars),
+                 names_to  = "Competence",
+                 values_to = "T_score") %>%
+    mutate(
+      Competence = factor(Competence, levels = comp_vars,
+                          labels = comp_labels[comp_vars]),
+      Status = case_when(
+        T_score <= thr_comp_cs     ~ "Clinically Significant",
+        T_score <= thr_comp_atrisk ~ "At-Risk",
+        TRUE                       ~ "Average"
+      ),
+      Status = factor(Status,
+                      levels = c("Average", "At-Risk", "Clinically Significant"))
+    )
+
+  heatmap_data <- heatmap_data %>%
+    mutate(cell_w = (tile_w / pmax(n_sub, 1)) * 0.9)
+
+  k <- top_n_combos
+
+  # ── UpSet plot ─────────────────────────────────────────────────────────────
+  p_upset <- ggplot(binary_top, aes(x = Combination)) +
+    geom_bar(fill = bar_colour, width = 0.6) +
+    scale_x_upset(n_intersections = top_n_combos, order_by = "degree") +
+    axis_combmatrix(levels = set_levels) +
+    scale_y_continuous(
+      limits = c(0, 3),
+      breaks = 0:3,
+      expand = expansion(mult = c(0, 0.05))
+    ) +
+    labs(x = "", y = "Number of students") +
+    theme_classic() +
+    theme(
+      axis.text   = element_text(size = 9),
+      axis.title  = element_text(size = 11),
+      plot.margin = margin(t = 5, r = 10, b = 0, l = 40)
+    )
+
+  # ── Heatmap: continuous x-axis, tiles centred beneath the bars ─────────────
+  status_colours <- c(
+    "Clinically Significant" = "grey60",
+    "At-Risk"                = "grey78",
+    "Average"                = "grey95"
+  )
+
+  p_heat <- ggplot(heatmap_data,
+                   aes(x = x_tile, y = Competence, fill = Status)) +
+    geom_tile(aes(width = cell_w), color = "grey40", linewidth = 0.4) +
+    geom_text(aes(label = round(T_score, 0)),
+              size = 2.6, color = "black", fontface = "bold") +
+    scale_x_continuous(
+      limits = c(0.5, k + 0.5),
+      expand = c(0, 0)
+    ) +
+    scale_fill_manual(
+      values = status_colours,
+      name   = "T-Score (Competencies)",
+      guide  = guide_legend(
+        title.position = "top",
+        nrow           = 1,
+        keywidth       = unit(1.2, "cm"),
+        keyheight      = unit(0.5, "cm")
+      )
+    ) +
+    labs(x = "", y = "") +
+    theme_minimal() +
+    theme(
+      axis.text.x     = element_blank(),
+      axis.ticks.x    = element_blank(),
+      axis.text.y     = element_text(size = 10),
+      legend.position = "bottom",
+      legend.title    = element_text(size = 9, face = "bold"),
+      legend.text     = element_text(size = 8),
+      panel.grid      = element_blank(),
+      plot.margin     = margin(t = 0, r = 10, b = 5, l = 40)
+    )
+
+  # Combine both panels.
+  p_upset / p_heat +
+    plot_layout(heights = c(3, 1))
+}
+
+# ── Split data by school level ────────────────────────────────────────────────
+d_primary <- filter(data_article, Group == "Primary")
+d_sec     <- filter(data_article, Group == "Sec. I")
+
+# ── Build plots ───────────────────────────────────────────────────────────────
+# Thresholds: problem scales  : elevated at T >= 60 (At-Risk or above)
+#             competencies    : At-Risk <= 40, Clinically Significant <= 30
+# Primary: all students show at least one elevated scale.
+p_primary <- plot_upset_with_heatmap(d_primary, 60, 40, 30,
+                                     "#4A90D9", include_empty = FALSE)
+
+# Sec. I: includes the two students without an elevated scale ("No burden").
+p_sec <- plot_upset_with_heatmap(d_sec, 60, 40, 30,
+                                 "#5BAD6F", include_empty = TRUE)
+
+# ── Export ────────────────────────────────────────────────────────────────────
+ggsave("Figure_4_UpSet_Heatmap_Primary.jpg", p_primary,
+       width = 22, height = 11, dpi = 300, device = "jpeg")
+
+ggsave("Figure_5_UpSet_Heatmap_SecI.jpg", p_sec,
+       width = 22, height = 11, dpi = 300, device = "jpeg")
+
+print(p_primary)
+print(p_sec)
+```
+
+## Figures 8 and 9
+
+```{r}
+#| label: fig-8-9
+#| column: page
+#| fig-width: 22
+#| fig-height: 14.5
+# Figures 8 & 9: Integrated case-level display of burden profiles, competencies,
+# and school-trajectory variables, by school level. The same function produces
+# both figures:
+#   - Figure 8: Primary sample     (include_empty = FALSE, include_grade4 = TRUE)
+#   - Figure 9: Secondary I sample  (include_empty = TRUE,  nd_legend = TRUE)
+#
+# Each figure stacks the following per student (column), aligned through one
+# shared positioning frame (x_tile / tile width) so that every row refers to the
+# same student across all panels:
+#   1. An UpSet-style intersection matrix of the at-risk-or-above BASC-3 problem
+#      scales (bars = number of students per co-occurrence profile).
+#   2. A heatmap of the three competence T-scores, shaded by severity band.
+#   3. Document-analysis annotation rows: number of prior schools, length of
+#      stay in the intensive educational intervention (IEI), sending and
+#      receiving school system, and return to the sending school.
+#
+# Because the competence scales are adaptive, a LOW T-score is the more severe
+# band. 
+#
+# Requires: ggplot2, ggupset, haven, dplyr, tidyr, patchwork
+# ==============================================================================
+
+# ── Load packages ─────────────────────────────────────────────────────────────
+library(ggplot2)
+library(ggupset)
+library(haven)
+library(dplyr)
+library(tidyr)
+library(patchwork)
+`%||%` <- function(a, b) if (is.null(a)) b else a
+
+# ── Define variables ──────────────────────────────────────────────────────────
+# BASC-3 problem scales entering the intersection matrix.
+prob_vars <- c("Depression", "Anxiety", "Aggression",
+               "Anger_control", "Hyperactivity", "Attention_problems",
+               "Conduct_problems", "Withdrawal", "Bullying",
+               "Learning_problems")
+
+vars_labels <- c(
+  "Depression"         = "Depression",
+  "Anxiety"            = "Anxiety",
+  "Aggression"         = "Aggression",
+  "Anger_control"      = "Anger control",
+  "Hyperactivity"      = "Hyperactivity",
+  "Attention_problems" = "Attention problems",
+  "Conduct_problems"   = "Conduct problems",
+  "Withdrawal"         = "Withdrawal",
+  "Bullying"           = "Bullying",
+  "Learning_problems"  = "Learning problems"
+)
+
+# BASC-3 competence (adaptive) scales shown in the heatmap.
+comp_vars <- c("Social_skills", "Learning_skills", "Resilience")
+
+comp_labels <- c(
+  Social_skills   = "Social Skills",
+  Learning_skills = "Learning Skills",
+  Resilience      = "Resilience"
+)
+
+# Document-analysis variables carried through per student (case).
+doc_vars <- c("Sending_school", "Receiving_school",
+              "Reintegration_in_the_sending_school",
+              "Number_of_schools_attended_prior",
+              "Length_of_stay_in_the_IAI_in_months",
+              "Reintegration_after_the_fourth_grade",
+              "Primary_or_Sec._I")
+
+EMPTY_LABEL <- "No burden"
+
+# Fixed order of the intersection-matrix rows (top -> bottom).
+set_order <- c("Aggression", "Anger control", "Conduct problems",
+               "Attention problems", "Hyperactivity", "Withdrawal",
+               "Depression", "Anxiety", "Bullying", "Learning problems")
+
+# ── Grouping variable ─────────────────────────────────────────────────────────
+data_article$Primary_or_Sec._I <- zap_labels(data_article$Primary_or_Sec._I)
+data_article$Group <- factor(data_article$Primary_or_Sec._I,
+                       levels = c(1, 2),
+                       labels = c("Primary", "Sec. I"))
+
+# ── Main function ─────────────────────────────────────────────────────────────
+# Arguments:
+#   data            : data frame for one group (Primary or Sec. I)
+#   thr_prob        : T-score cut-off for a problem scale to count as present
+#   thr_comp_atrisk : upper T-score bound of the "At-Risk" competence band
+#   thr_comp_cs     : upper T-score bound of the "Clinically Significant" band
+#   title           : plot title (e.g. sample size)
+#   bar_colour      : fill colour of the UpSet bars
+#   include_empty   : keep students with no problem scale above threshold
+#                     (adds a "no burden" column)
+#   include_grade4  : draw the "transition at the end of fourth grade" marker
+#                     (Primary only)
+#   nd_legend       : show the "Not documented" ("/") legend entry (Sec. I)
+plot_upset_with_heatmap <- function(data, thr_prob, thr_comp_atrisk,
+                                    thr_comp_cs, title, bar_colour,
+                                    include_empty = FALSE,
+                                    include_grade4 = FALSE,
+                                    nd_legend = FALSE) {
+
+  n_total <- nrow(data)
+
+  # Dichotomise each problem scale at the T-score threshold.
+  binary <- data %>%
+    mutate(across(all_of(prob_vars), ~ . >= thr_prob))
+
+  if (!include_empty) {
+    binary <- binary %>%
+      filter(rowSums(across(all_of(prob_vars)), na.rm = TRUE) > 0)
+  }
+
+  set_levels <- if (include_empty) c(set_order, EMPTY_LABEL) else set_order
+
+  # Build the set of scales above threshold for each student; empty -> EMPTY_LABEL.
+  binary$Combination <- lapply(seq_len(nrow(binary)), function(i) {
+    result <- unname(vars_labels[prob_vars[as.logical(binary[i, prob_vars])]])
+    if (length(result) == 0) EMPTY_LABEL else result
+  })
+
+  binary$combo_label <- sapply(binary$Combination,
+                               function(x) paste(sort(x), collapse = " | "))
+
+  binary$.row_id <- seq_len(nrow(binary))
+
+  combo_counts <- binary %>%
+    count(combo_label, name = "n") %>%
+    arrange(desc(n))
+
+  top_n_combos <- min(60, nrow(combo_counts))
+  top_combos   <- combo_counts$combo_label[seq_len(top_n_combos)]
+  binary_top   <- binary %>% filter(combo_label %in% top_combos)
+
+  # Order profiles by degree (number of scales), then by frequency.
+  order_df <- combo_counts %>%
+    slice_head(n = top_n_combos) %>%
+    mutate(degree = ifelse(combo_label == EMPTY_LABEL, 0,
+                           sapply(strsplit(combo_label, " \\| "), length))) %>%
+    arrange(degree, desc(n)) %>%
+    mutate(x_pos = row_number())
+
+  counts <- order_df %>%
+    mutate(
+      pct   = round(n / n_total * 100, 1),
+      label = paste0("(", pct, "%)")
+    )
+
+  combo_map <- binary_top %>%
+    select(combo_label, Combination) %>%
+    distinct()
+
+  counts <- counts %>% left_join(combo_map, by = "combo_label")
+
+  # ── Shared positioning logic for all case-level panels ──────────────────────
+  # One row per student, including x_tile and tile width. The heatmap AND the
+  # document-analysis rows use the SAME positions so that columns line up
+  # exactly by case. (tile_w / kachel_w are internal geometry helpers.)
+  tile_w <- 0.7
+
+  student_pos <- binary_top %>%
+    select(.row_id, combo_label, all_of(comp_vars), all_of(doc_vars)) %>%
+    left_join(order_df %>% select(combo_label, x_pos), by = "combo_label") %>%
+    group_by(combo_label) %>%
+    mutate(
+      sub    = row_number(),
+      n_sub  = n(),
+      # Total width staggered by group size: triples need the full width
+      # (readability of "Yes"), pairs a smaller measure so that adjacent
+      # columns do not touch.
+      tile_w_eff = case_when(n_sub >= 3 ~ 1.12,
+                             n_sub == 2 ~ 0.95,
+                             TRUE       ~ tile_w),
+      x_tile = x_pos + (sub - (n_sub + 1) / 2) * (tile_w_eff / pmax(n_sub, 1)),
+      # Fill factor: visible gap between the sub-tiles of a shared profile;
+      # single tiles unchanged.
+      kachel_w = (tile_w_eff / pmax(n_sub, 1)) *
+        case_when(n_sub >= 3 ~ 0.82,
+                  n_sub == 2 ~ 0.78,
+                  TRUE       ~ 0.9)
+    ) %>%
+    ungroup()
+
+  # ── Heatmap data (fed from student_pos) ─────────────────────────────────────
+  heatmap_data <- student_pos %>%
+    pivot_longer(cols = all_of(comp_vars),
+                 names_to  = "Competence",
+                 values_to = "T_score") %>%
+    mutate(
+      Competence = factor(Competence, levels = comp_vars,
+                          labels = comp_labels[comp_vars]),
+      Status = case_when(
+        T_score <= thr_comp_cs      ~ "Clinically Significant",
+        T_score <= thr_comp_atrisk  ~ "At-Risk",
+        TRUE                        ~ "Average"
+      ),
+      Status = factor(Status,
+                      levels = c("Average", "At-Risk", "Clinically Significant"))
+    )
+
+  # ── Data for the document-analysis panels ───────────────────────────────────
+  # (a) numeric rows: number of prior schools, length of stay
+  nschools_data <- student_pos %>%
+    transmute(x_tile, kachel_w,
+              value = as.numeric(Number_of_schools_attended_prior))
+
+  stay_labels <- c("\u2264 18", "19\u201324", "25\u201336", "\u2265 37")
+  stay_colors <- setNames(c("#fbdce9", "#f0a3c4", "#d9569b", "#ae017e"),
+                          stay_labels)
+
+  stay_data <- student_pos %>%
+    transmute(x_tile, kachel_w,
+              value = as.numeric(Length_of_stay_in_the_IAI_in_months)) %>%
+    mutate(stay_cat = cut(value, breaks = c(-Inf, 18, 24, 36, Inf),
+                          labels = stay_labels))
+
+  # (b) categorical rows: sending/receiving school, reintegration
+  # Coding rule for return to the sending school: "Yes" only when the student
+  # returns to the SAME sending school. Return is "not possible" when the
+  # sending school was a clinic school, or a primary-only school while the
+  # student left the IEI at the end of fourth grade (Primary) or attended the
+  # lower secondary IEI (Sec. I). If the sending school is unknown, "n.d.";
+  # if another receiving institution is documented without an explicit code,
+  # "No" is derived; otherwise "n.d.".
+  # Shared levels/colours for sending AND receiving so that identical school
+  # systems are coloured identically in both rows.
+  school_levels <- c("Special School for EBD", "Clinic School",
+                     "Primary Inclusive School", "Regular Primary School",
+                     "Comprehensive School",
+                     "Intermediate secondary school", "Lower secondary school",
+                     "IEI Lower Secondary", "Pre-vocational training program",
+                     "Vocational College", "n.d.")
+
+  cat_data <- student_pos %>%
+    transmute(
+      x_tile, kachel_w,
+      `Sending school`   = as.character(as_factor(Sending_school)),
+      `Receiving school` = as.character(as_factor(Receiving_school)),
+      Reint = as.character(as_factor(Reintegration_in_the_sending_school)),
+      has_receiving = !is.na(Receiving_school),
+      has_sending   = !is.na(Sending_school),
+      not_possible  =
+        `Sending school` %in% "Clinic School" |
+        (`Sending school` %in% c("Primary Inclusive School",
+                                 "Regular Primary School") &
+           (Primary_or_Sec._I == 2 |
+              as.character(as_factor(Reintegration_after_the_fourth_grade)) %in% "Yes"))
+    ) %>%
+    mutate(
+      Reint = case_when(
+        Reint %in% "Yes"  ~ "Yes",
+        not_possible      ~ "not possible",
+        !has_sending      ~ "n.d.",
+        !is.na(Reint)     ~ Reint,
+        has_receiving     ~ "No",
+        TRUE              ~ "n.d."
+      ),
+      Reint = factor(Reint, levels = c("Yes", "No", "not possible", "n.d."))
+    )
+
+  school_data <- cat_data %>%
+    pivot_longer(cols = c(`Sending school`, `Receiving school`),
+                 names_to = "Direction", values_to = "School") %>%
+    mutate(
+      School = dplyr::recode(School,
+                             "Realschule"  = "Intermediate secondary school",
+                             "Hauptschule" = "Lower secondary school"),
+      School = factor(ifelse(is.na(School), "n.d.", School),
+                      levels = school_levels),
+      Direction = factor(Direction,
+                         levels = c("Receiving school", "Sending school"))
+    )
+
+  k <- top_n_combos
+
+  # ── UpSet plot ──────────────────────────────────────────────────────────────
+  count_colour <- ifelse(bar_colour %in% c("white", "#FFFFFF", "#ffffff"),
+                         "black", "white")
+  p_upset <- ggplot(binary_top, aes(x = Combination)) +
+    geom_bar(fill = bar_colour, color = "black", linewidth = 0.4, width = 0.6) +
+    geom_text(
+      data = counts,
+      aes(x = Combination, y = n / 2, label = n),
+      color = count_colour, size = 3, fontface = "bold"
+    ) +
+    scale_x_upset(n_intersections = top_n_combos, order_by = "degree") +
+    axis_combmatrix(levels = set_levels) +
+    scale_y_continuous(
+      breaks = function(x) seq(0, floor(max(x)), by = 1),
+      expand = expansion(mult = c(0, 0.08))
+    ) +
+    labs(title = title, x = "", y = "Number of students") +
+    theme_classic() +
+    theme(
+      plot.title  = element_text(size = 12, face = "bold"),
+      axis.text   = element_text(size = 9),
+      axis.title  = element_text(size = 11),
+      plot.margin = margin(t = 5, r = 10, b = 0, l = 40)
+    )
+
+  # Shared x-axis setup for all lower panels.
+  # Limits slightly widened (0.6 instead of 0.5 margin) to match the default
+  # expansion of the discrete ggupset axis above and to prevent the outer
+  # sub-tiles of shared profiles from being clipped at the scale boundary.
+  x_scale <- scale_x_continuous(limits = c(0.4, k + 0.6), expand = c(0, 0))
+
+  base_panel_theme <- theme_minimal() +
+    theme(
+      axis.text.x     = element_blank(),
+      axis.ticks.x    = element_blank(),
+      axis.text.y     = element_text(size = 10),
+      legend.position = "right",
+      legend.justification = c(0, 0.5),
+      legend.spacing.y = unit(0.05, "cm"),
+      legend.box.spacing = unit(0.15, "cm"),
+      legend.title    = element_text(size = 9, face = "bold"),
+      legend.text     = element_text(size = 8),
+      panel.grid      = element_blank(),
+      plot.margin     = margin(t = 0, r = 10, b = 0, l = 40)
+    )
+
+  # ── Heatmap ─────────────────────────────────────────────────────────────────
+  status_colors <- c(
+    "Clinically Significant" = "grey60",
+    "At-Risk"                = "grey78",
+    "Average"                = "grey95"
+  )
+
+  p_heat <- ggplot(heatmap_data,
+                   aes(x = x_tile, y = Competence, fill = Status)) +
+    geom_tile(aes(width = kachel_w), color = "grey40", linewidth = 0.4) +
+    geom_text(aes(label = round(T_score, 0)),
+              size = 2.6, color = "black", fontface = "bold") +
+    x_scale +
+    scale_fill_manual(
+      values = status_colors,
+      name   = "T-Score (Competencies)",
+      guide  = guide_legend(title.position = "top", ncol = 1, reverse = TRUE,
+                            keyheight = unit(0.45, "cm"))
+    ) +
+    labs(x = "", y = "") +
+    base_panel_theme
+
+  # ── Numeric educational-history rows ────────────────────────────────────────
+  p_nschools <- ggplot(nschools_data,
+                       aes(x = x_tile, y = "Number of schools attended prior")) +
+    geom_tile(aes(width = kachel_w, fill = value),
+              color = "grey40", linewidth = 0.4) +
+    geom_text(data = subset(nschools_data, !is.na(value)),
+              aes(label = round(value, 0)),
+              size = 2.6, color = "black") +
+    geom_segment(data = subset(nschools_data, is.na(value)),
+                 aes(x = x_tile - kachel_w * 0.22,
+                     xend = x_tile + kachel_w * 0.22,
+                     y = 1 - 0.2, yend = 1 + 0.2),
+                 inherit.aes = FALSE, colour = "grey40", linewidth = 0.4) +
+    x_scale +
+    # Fixed blue gradient over the span 1-6 (comparable across groups).
+    scale_fill_gradient(low = "#deebf7", high = "#6baed6",
+                        limits = c(1, 6), breaks = c(1, 6),
+                        labels = c("1", "6"),
+                        na.value = "white",
+                        name = "Number of schools attended prior",
+                        guide = guide_colourbar(title.position = "top",
+                                                direction = "horizontal",
+                                                barwidth  = unit(1.8, "cm"),
+                                                barheight = unit(0.35, "cm"),
+                                                ticks = FALSE)) +
+    labs(x = "", y = "") +
+    base_panel_theme
+
+  p_stay <- ggplot(stay_data,
+                   aes(x = x_tile, y = "Length of stay (months)",
+                       fill = stay_cat)) +
+    geom_tile(aes(width = kachel_w), color = "grey40", linewidth = 0.4) +
+    geom_text(data = subset(stay_data, !is.na(value)),
+              aes(label = round(value, 0)),
+              size = 2.6, color = "black") +
+    geom_segment(data = subset(stay_data, is.na(value)),
+                 aes(x = x_tile - kachel_w * 0.22,
+                     xend = x_tile + kachel_w * 0.22,
+                     y = 1 - 0.2, yend = 1 + 0.2),
+                 inherit.aes = FALSE, colour = "grey40", linewidth = 0.4) +
+    x_scale +
+    scale_fill_manual(values = stay_colors,
+                      na.value = "white",
+                      name = "Length of stay (months)",
+                      guide = guide_legend(title.position = "top", ncol = 1,
+                                           reverse = TRUE,
+                                           keyheight = unit(0.45, "cm"))) +
+    labs(x = "", y = "") +
+    base_panel_theme
+
+  # ── Sending and receiving school systems ────────────────────────────────────
+  school_colors <- c(
+    "Special School for EBD"          = "#7b6ba8",
+    "Clinic School"                   = "#d9c22e",
+    "Primary Inclusive School"        = "#7fc7a4",
+    "Regular Primary School"          = "#2f7d4f",
+    "Comprehensive School"            = "#f2a341",
+    "Intermediate secondary school"   = "#1f3a6e",
+    "Lower secondary school"          = "#b35b0e",
+    "IEI Lower Secondary"             = "#9e3140",
+    "Pre-vocational training program" = "#8d6e63",
+    "Vocational College"              = "#454545",
+    "n.d."                            = "white"
+  )
+
+  # Corner marker: small black square in the lower-right of the receiving tile
+  # when reintegration occurred after grade 4 (only if include_grade4 = TRUE,
+  # i.e. Primary).
+  if (include_grade4) {
+    grade4_marker <- student_pos %>%
+      filter(as.character(as_factor(Reintegration_after_the_fourth_grade)) == "Yes") %>%
+      transmute(x_tile, kachel_w,
+                x_marker = x_tile + kachel_w * 0.5 - kachel_w * 0.16,
+                y_marker = 1 - 0.5 + 0.17)   # receiving row: y = 1, lower edge 0.5
+  } else {
+    grade4_marker <- student_pos[0, c("x_tile", "kachel_w")] %>%
+      mutate(x_marker = numeric(0), y_marker = numeric(0))
+  }
+
+  # Custom legend key: small square instead of a full tile.
+  draw_key_small_square <- function(data, params, size) {
+    grid::rectGrob(width  = grid::unit(0.28, "cm"),
+                   height = grid::unit(0.40, "cm"),
+                   gp = grid::gpar(fill = data$colour %||% "black",
+                                   col = NA))
+  }
+
+  p_schools <- ggplot(school_data,
+                      aes(x = x_tile, y = Direction, fill = School)) +
+    geom_tile(aes(width = kachel_w), color = "grey40", linewidth = 0.4) +
+    geom_tile(data = grade4_marker,
+              aes(x = x_marker, y = y_marker, width = kachel_w * 0.22,
+                  colour = "Transition at the end of fourth grade"),
+              height = 0.24, fill = "black", linewidth = 0,
+              inherit.aes = FALSE,
+              key_glyph = draw_key_small_square) +
+    scale_colour_manual(values = c("Transition at the end of fourth grade" = "black"),
+                        name = NULL,
+                        guide = guide_legend(order = 2,
+                                             keywidth  = unit(0.28, "cm"),
+                                             keyheight = unit(0.40, "cm"))) +
+    geom_segment(data = subset(school_data, School == "n.d."),
+                 aes(x = x_tile - kachel_w * 0.22,
+                     xend = x_tile + kachel_w * 0.22,
+                     y = as.numeric(Direction) - 0.2,
+                     yend = as.numeric(Direction) + 0.2),
+                 inherit.aes = FALSE, colour = "grey40", linewidth = 0.4) +
+    x_scale +
+    scale_fill_manual(values = school_colors, name = "School system",
+                      drop = TRUE,
+                      breaks = setdiff(school_levels, "n.d."),
+                      guide = guide_legend(title.position = "top", ncol = 2,
+                                           order = 1,
+                                           keyheight = unit(0.45, "cm"))) +
+    labs(x = "", y = "") +
+    base_panel_theme
+
+  # ── Return to the sending school ────────────────────────────────────────────
+  # Key glyphs for the legend: "/" = not documented, "X" = return not possible.
+  draw_key_marker <- function(data, params, size) {
+    gp <- grid::gpar(col = "grey40", lwd = 0.4 * ggplot2::.pt)
+    if (identical(data$linetype, "dashed")) {
+      grid::gTree(children = grid::gList(
+        grid::segmentsGrob(0.15, 0.15, 0.85, 0.85, gp = gp),
+        grid::segmentsGrob(0.15, 0.85, 0.85, 0.15, gp = gp)))
+    } else {
+      grid::segmentsGrob(0.15, 0.15, 0.85, 0.85, gp = gp)
+    }
+  }
+
+  p_reint <- ggplot(cat_data,
+                    aes(x = x_tile, y = "Return to\nsending school")) +
+    geom_tile(aes(width = kachel_w,
+                  colour = Reint == "Yes",
+                  linewidth = Reint == "Yes"),
+              fill = "white") +
+    scale_colour_manual(values = c(`TRUE` = "black", `FALSE` = "grey40"),
+                        guide = "none") +
+    scale_linewidth_manual(values = c(`TRUE` = 1.0, `FALSE` = 0.4),
+                           guide = "none") +
+    geom_text(data = subset(cat_data, Reint %in% c("Yes", "No")),
+              aes(label = as.character(Reint),
+                  fontface = ifelse(Reint == "Yes", "bold", "plain")),
+              size = 2.6, color = "black") +
+    geom_segment(data = subset(cat_data, Reint == "n.d."),
+                 aes(x = x_tile - kachel_w * 0.22,
+                     xend = x_tile + kachel_w * 0.22,
+                     y = 1 - 0.2, yend = 1 + 0.2),
+                 inherit.aes = FALSE, colour = "grey40", linewidth = 0.4) +
+    # Cross ("X") where return to the sending school was not possible.
+    geom_segment(data = subset(cat_data, Reint == "not possible"),
+                 aes(x = x_tile - kachel_w * 0.22,
+                     xend = x_tile + kachel_w * 0.22,
+                     y = 1 - 0.2, yend = 1 + 0.2),
+                 inherit.aes = FALSE, colour = "grey40", linewidth = 0.4) +
+    geom_segment(data = subset(cat_data, Reint == "not possible"),
+                 aes(x = x_tile - kachel_w * 0.22,
+                     xend = x_tile + kachel_w * 0.22,
+                     y = 1 + 0.2, yend = 1 - 0.2),
+                 inherit.aes = FALSE, colour = "grey40", linewidth = 0.4) +
+    x_scale +
+    labs(x = "", y = "") +
+    base_panel_theme +
+    theme(plot.margin = margin(t = 0, r = 10, b = 5, l = 40))
+
+  # Legend entries for the markers: "Not documented" (Sec. I only) and
+  # "Return not possible" (whenever such cases occur).
+  marker_levels <- c(if (nd_legend) "Not documented",
+                     if (any(cat_data$Reint == "not possible")) "Return not possible")
+  if (length(marker_levels) > 0) {
+    marker_key <- data.frame(x = (k + 1) / 2, y = 1,
+                             marker = factor(marker_levels, levels = marker_levels))
+    p_reint <- p_reint +
+      geom_segment(data = marker_key,
+                   aes(x = x, xend = x, y = y, yend = y, linetype = marker),
+                   colour = NA, inherit.aes = FALSE,
+                   key_glyph = draw_key_marker, show.legend = TRUE) +
+      scale_linetype_manual(values = c("Not documented"      = "solid",
+                                       "Return not possible" = "dashed"),
+                            name = NULL,
+                            guide = guide_legend(keywidth  = unit(0.45, "cm"),
+                                                 keyheight = unit(0.45, "cm")))
+  }
+
+  # ── Assemble ────────────────────────────────────────────────────────────────
+  p_upset / p_heat / p_nschools / p_stay / p_schools / p_reint +
+    plot_layout(heights = c(3, 1, 0.36, 0.36, 0.78, 0.42))
+}
+
+# ── Split data by group ───────────────────────────────────────────────────────
+d_primary <- filter(data_article, Group == "Primary")
+d_sec     <- filter(data_article, Group == "Sec. I")
+
+# T-score cut-offs (identical for both groups):
+#   problem scales : >= 60 (at-risk or above)
+#   competencies   : At-Risk <= 40, Clinically Significant <= 30
+
+# ── Figure 8 — Primary (problem-burdened students only) ───────────────────────
+p_primary <- plot_upset_with_heatmap(d_primary, 60, 40, 30,
+                                     "N = 22", "white",
+                                     include_empty = FALSE, include_grade4 = TRUE)
+ggsave(
+  filename = "UpSet_Heat_Primary_AtRisk_linked.jpg",
+  plot     = p_primary,
+  width    = 22,
+  height   = 14.5,
+  dpi      = 300,
+  units    = "in",
+  device   = "jpeg",
+  quality  = 100,
+  bg       = "white"
+)
+
+# ── Figure 9 — Sec. I (including students with no burden) ─────────────────────
+p_sec <- plot_upset_with_heatmap(d_sec, 60, 40, 30,
+                                 "N = 29", "white",
+                                 include_empty = TRUE, nd_legend = TRUE)
+ggsave(
+  filename = "UpSet_Heat_SecI_AtRisk_linked.jpg",
+  plot     = p_sec,
+  width    = 22,
+  height   = 14.5,
+  dpi      = 300,
+  units    = "in",
+  device   = "jpeg",
+  quality  = 100,
+  bg       = "white"
+)
+
+print(p_primary)
+print(p_sec)
+```
+
+## R packages
+
+```{r}
+#| label: write-bib
+#| include: false
+# Regenerate citations so package versions match the session used for rendering
+knitr::write_bib(
+  c("base", "haven", "labelled", "knitr", "ggplot2", "dplyr", "tidyr", "scales",
+    "ggdist", "ggbeeswarm", "Hmisc", "ggupset", "patchwork"),
+  file = "packages.bib"
+)
+```
+
+All analyses were conducted in R [@R-base]. Data were imported with haven [@R-haven] and documented with labelled [@R-labelled] and knitr [@R-knitr]. Data were prepared with dplyr [@R-dplyr] and tidyr [@R-tidyr]. Figures were created with ggplot2 [@ggplot22016], scales [@R-scales], ggdist [@ggdist2024], ggbeeswarm [@R-ggbeeswarm], Hmisc [@R-Hmisc], ggupset [@R-ggupset], and patchwork [@R-patchwork].
+
+## References
+
+::: {#refs}
+:::
+
+## R session info
+
+```{r}
+#| label: session-info
+sessionInfo()
+```
