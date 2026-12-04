@@ -15,7 +15,7 @@ author:
     orcid: 0000-0002-4598-917X
   - name: Thomas Hennemann
     orcid: 0000-0003-4961-8680
-doi: 10.5281/zenodo.0000000
+doi: 10.5281/zenodo.24840748
 bibliography: packages.bib
 abstract: |
   Supplemental material for the article "Students in intensive educational interventions:
