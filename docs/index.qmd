@@ -7,7 +7,7 @@ author:
     email: miriam.duevelmeyer@uni-koeln.de
   - name: Tijs Bolz
     orcid: 0000-0001-9611-1239
-  - name: Pawel Kulawiak
+  - name: Pawel R. Kulawiak
     orcid: 0000-0001-5939-4380
   - name: Laura Ferreira González
     orcid: 0000-0003-2926-1821
@@ -48,12 +48,35 @@ dict$value_labels <- vapply(
   \(x) if (length(x)) paste0("[", x, "] ", names(x), collapse = "<br>") else "",
   character(1)
 )
-# Comments per variable; variables not listed get an empty cell
+# Comments per variable
 comments <- c(
-  Primary_or_Sec._I = "School level at time of placement",
-  StudentID         = "Anonymised ID",
-  Sending_school    = "School attended before the intervention"
-)
+  Primary_or_Sec._I   = "1 = Primary, 2 = lower secondary (Sec. I)",
+  StudentID           = "Randomly assigned; not linked to any internal or school identifier",
+  Sending_school      = "Last school attended immediately before admission; coded by official school type; missing for 3 Sec. I students",
+  Receiving_school    = "School or program with confirmed enrollment directly after exit; missing for 14 Sec. I students (9 completed the tenth year of schooling)",
+  Reintegration_after_the_fourth_grade = "Primary only; transfer at the end of fourth grade",
+  Reintegration_in_the_sending_school  = "Yes = return to the same sending school; not coded where return was structurally not possible",
+  TeacherID           = "Rating teacher; several students per teacher possible",
+  Age_at_the_time_of_the_BASC_assessment_in_years = "Age at the BASC-3 teacher rating (decimal years)",
+  Curriculum          = "Mainstream vs. modified curriculum (special educational needs in the area of learning)",
+  Student_gender      = "No students with diverse gender in the sample",
+  Number_of_schools_attended_prior = "Each placement counted, incl. clinic schools, new class within the same school and returns to a previously attended school (S18, S34, S42); regular grade promotion not counted",
+  Age_on_entry_to_the_IEI_in_years = "Decimal years",
+  Length_of_stay_in_the_IEI_in_months = "Based on documented dates of admission and discharge",
+  Aggression          = "Elevated: T >= 60 (At-Risk), T >= 70 (Clinically Significant)",
+  Anxiety             = "Elevated: T >= 60 (At-Risk), T >= 70 (Clinically Significant)",
+  Attention_problems  = "Elevated: T >= 60 (At-Risk), T >= 70 (Clinically Significant)",
+  Conduct_problems    = "Elevated: T >= 60 (At-Risk), T >= 70 (Clinically Significant)",
+  Depression          = "Elevated: T >= 60 (At-Risk), T >= 70 (Clinically Significant)",
+  Hyperactivity       = "Elevated: T >= 60 (At-Risk), T >= 70 (Clinically Significant)",
+  Learning_problems   = "Teacher-perceived academic difficulties, not measured achievement; elevated: T >= 60 / T >= 70",
+  Withdrawal          = "Elevated: T >= 60 (At-Risk), T >= 70 (Clinically Significant)",
+  Anger_control       = "Elevated: T >= 60 (At-Risk), T >= 70 (Clinically Significant)",
+  Bullying            = "Elevated: T >= 60 (At-Risk), T >= 70 (Clinically Significant)",
+  Social_skills       = "Low scores indicate deficits: T <= 40 (At-Risk), T <= 30 (Clinically Significant)",
+  Learning_skills     = "Teacher-perceived; low scores indicate deficits: T <= 40 (At-Risk), T <= 30 (Clinically Significant)",
+  Resilience          = "Low scores indicate deficits: T <= 40 (At-Risk), T <= 30 (Clinically Significant)"
+) 
 dict$comment <- unname(comments[as.character(dict$variable)])
 dict$comment[is.na(dict$comment)] <- ""
 knitr::kable(
@@ -1070,9 +1093,14 @@ comp_labels <- c(
 doc_vars <- c("Sending_school", "Receiving_school",
               "Reintegration_in_the_sending_school",
               "Number_of_schools_attended_prior",
-              "Length_of_stay_in_the_IAI_in_months",
+              "Length_of_stay_in_the_IEI_in_months",
               "Reintegration_after_the_fourth_grade",
-              "Primary_or_Sec._I")
+              "Primary_or_Sec._I", "StudentID")
+
+# Students whose count of prior schools includes a return to a previously
+# attended school or class (each placement counted separately); their
+# values are shown in bold in Figures 8 and 9.
+RETURN_PRIOR_IDS <- c("S18", "S34", "S42")
 
 EMPTY_LABEL <- "No burden"
 
@@ -1208,7 +1236,8 @@ plot_upset_with_heatmap <- function(data, thr_prob, thr_comp_atrisk,
   # (a) numeric rows: number of prior schools, length of stay
   nschools_data <- student_pos %>%
     transmute(x_tile, kachel_w,
-              value = as.numeric(Number_of_schools_attended_prior))
+              value = as.numeric(Number_of_schools_attended_prior),
+              returned_prior = as.character(StudentID) %in% RETURN_PRIOR_IDS)
 
   stay_labels <- c("\u2264 18", "19\u201324", "25\u201336", "\u2265 37")
   stay_colors <- setNames(c("#fbdce9", "#f0a3c4", "#d9569b", "#ae017e"),
@@ -1216,7 +1245,7 @@ plot_upset_with_heatmap <- function(data, thr_prob, thr_comp_atrisk,
 
   stay_data <- student_pos %>%
     transmute(x_tile, kachel_w,
-              value = as.numeric(Length_of_stay_in_the_IAI_in_months)) %>%
+              value = as.numeric(Length_of_stay_in_the_IEI_in_months)) %>%
     mutate(stay_cat = cut(value, breaks = c(-Inf, 18, 24, 36, Inf),
                           labels = stay_labels))
 
@@ -1348,13 +1377,20 @@ plot_upset_with_heatmap <- function(data, thr_prob, thr_comp_atrisk,
     base_panel_theme
 
   # ── Numeric educational-history rows ────────────────────────────────────────
+  # Empty key glyph for the "Bold numbers" legend entry (text only).
+  draw_key_bold <- function(data, params, size) {
+    grid::nullGrob()
+  }
   p_nschools <- ggplot(nschools_data,
                        aes(x = x_tile, y = "Number of schools attended prior")) +
     geom_tile(aes(width = kachel_w, fill = value),
               color = "grey40", linewidth = 0.4) +
     geom_text(data = subset(nschools_data, !is.na(value)),
-              aes(label = round(value, 0)),
-              size = 2.6, color = "black") +
+              aes(label = round(value, 0),
+                  fontface = ifelse(returned_prior, "bold", "plain"),
+                  size = ifelse(returned_prior, 3.0, 2.6)),
+              color = "black") +
+    scale_size_identity() +
     geom_segment(data = subset(nschools_data, is.na(value)),
                  aes(x = x_tile - kachel_w * 0.22,
                      xend = x_tile + kachel_w * 0.22,
@@ -1366,14 +1402,36 @@ plot_upset_with_heatmap <- function(data, thr_prob, thr_comp_atrisk,
                         limits = c(1, 6), breaks = c(1, 6),
                         labels = c("1", "6"),
                         na.value = "white",
-                        name = "Number of schools attended prior",
-                        guide = guide_colourbar(title.position = "top",
+                        name = "Number of schools\nattended prior",
+                        guide = guide_colourbar(title.position = "top", order = 1,
                                                 direction = "horizontal",
                                                 barwidth  = unit(1.8, "cm"),
                                                 barheight = unit(0.35, "cm"),
                                                 ticks = FALSE)) +
     labs(x = "", y = "") +
     base_panel_theme
+
+  # Legend entry "Bold numbers", placed next to the colour bar.
+  if (any(nschools_data$returned_prior)) {
+    bold_key <- data.frame(x = (k + 1) / 2, y = 1,
+                           note = "include a return to a\npreviously attended school")
+    p_nschools <- p_nschools +
+      geom_point(data = bold_key, aes(x = x, y = y, shape = note),
+                 alpha = 0, inherit.aes = FALSE,
+                 key_glyph = draw_key_bold, show.legend = TRUE) +
+      theme(legend.box = "horizontal",
+            legend.box.just = "top",
+            legend.spacing.x = unit(0.6, "cm")) +
+      scale_shape_manual(values = 16, name = "Bold numbers",
+                         guide = guide_legend(override.aes = list(alpha = 1),
+                                              order = 2,
+                                              title.position = "top",
+                                              keywidth = unit(0, "cm"),
+                                              label.theme = element_text(
+                                                size = 8, lineheight = 0.9,
+                                                margin = margin(l = -20, unit = "pt")),
+                                              keyheight = unit(0.45, "cm")))
+  }
 
   p_stay <- ggplot(stay_data,
                    aes(x = x_tile, y = "Length of stay (months)",
@@ -1576,8 +1634,8 @@ ggsave(
   bg       = "white"
 )
 
-print(p_primary)
-print(p_sec)
+p_primary
+p_sec
 ```
 
 ## R packages
